@@ -1,4 +1,4 @@
-# Just a Chit-Chat — hand-off after v8.0
+# Just a Chit-Chat — hand-off after v8.0 (v8.0.4 notes in section 7, v8.0.5 in section 8)
 
 Written when v8.0 was delivered. Part 1 says what v8.0 is and how to work on it. Part 2 scopes
 **v8.1** (the one-page skill passport). Part 3 scopes **v8.2** (GUI improvements and graphics).
@@ -100,6 +100,9 @@ The two supplied sheets (10 portrait cards, 10 landscape banners) were cropped a
 - **Page:** `loginArtIndex()` / `loginArtHtml()` in the `LOGINART_JS` block of `frontend.js`; a `<picture>`
   with an upright-orientation `<source>`. Sequence: random start, then +1 per page open and per logout,
   stored in `chitchat:loginart:v1`.
+- **Placement (v8.0.3):** the picture is inside the login box between the heading and the intro text
+  (pupil login and teacher step). It fills the box width; landscape screens >= 700 px wide get a 620 px box;
+  upright screens cap the picture height at 56vh (`clamp(260px,56vh,640px)`).
 - **Alignment:** index n is the same animal in both sets (0 penguin, 1 cat, 2 squirrel, 3 robot, 4 turtle,
   5 crab, 6 panda, 7 winter penguin, 8 bunny); 9 is a cloud (portrait) or a fox (landscape).
 - **Changing the pictures later:** replace the images, regenerate `login-art.js`, and bump
@@ -389,3 +392,64 @@ offline-marked attempts.
 | `tests/v80-*.test.mjs` | v8.0: mini shapes endpoint; tappable chart, words-first summary, hint, Skill Coach and quest, minis UI, contrast |
 | `README.md` | Release notes (v7.10 and v8.0 at the top) |
 | `BROWSER_DEPLOY_GUIDE.md` | Deployment steps (no database step for v7.10 or v8.0) |
+
+---
+
+## 7. v8.0.4 — automatic re-mark, AI Health, weekly email (added after v8.0.3)
+
+What it is, where it lives, and how to work on it. User-facing description is in `README.md`.
+
+| Piece | Where |
+|---|---|
+| Durable AI counts (hour buckets) | `noteAiStat` / `flushAiStats` / `loadAiStats` / `summariseAiStats` in `src/index.js`; table `ai_stats`. Hooks: `runProviderAttempt` (per call), submit handler (`u.<marker>` per part), `remarkSubmissionRound` (`rm.manual\|auto.ok\|fail`). Counts sit in a module-level map and are written in one batch after each request (`fetch` wrapper) and at the end of each cron run. |
+| Fallback warning | `aiFallbackWarning`; limit in alert settings (`fallbackWarnPct` 25, `fallbackWarnMinUnits` 5), judged on the last 24 h; added to `GET /api/teacher/ai-health` (`warn`) and to the banner in `GET /api/teacher/alerts` (`fallback-rate`). |
+| Cron entry | `export default { scheduled }` → `runScheduled` → `runAutoRemark`, then `runDigestTick`, then flush + hourly clean-up. `fetch` now wraps `handleRequest`. |
+| Auto re-mark | `runAutoRemark`; settings `auto_remark_settings`, state `auto_remark_state`, lock `auto_remark_lock` (config table); table `remark_tries`. A per-run **fetch budget** `{used,max}` is threaded `runAutoRemark → remarkSubmissionRound → aiScore/aiScoreUnit2 → runAiMarking → runProviderAttempt`; ordinary requests pass none. |
+| Digest | `collectDigest`, `renderDigest`, `sendDigestEmail`, `runDigestTick`; settings `digest_settings`, subscribers `digest_subscribers` (JSON keyed by username, `palpatine` for the super admin), last run `digest_last_run`. Public stop link: `GET/POST /api/digest/unsubscribe`. Teacher routes under `/api/teacher/digest*`; admin under `/api/teacher/automation`. |
+| UI | `TEACHER_JS`: `aiStatsHtml`, `autoRemarkStatusHtml`, `settingsAutomationHtml`, `digestCardHtml`; `EVENTS_JS`: `save-automation`, `digest-*`; two new inputs in `settingsAlertsHtml`. State fields added in **both** state objects (`APP_JS` and the logout copy in `LOGIN_JS`). |
+
+### Decisions I made (change them if you disagree)
+
+- **Consent:** digest is off by default; needs the super admin switch **and** each teacher's own opt-in with their own address and a consent tick. Pupil names default to **initials + class**. Empty week → no email.
+- **"Non-starters"** = pupils the app already knows (they have submitted something) with no *real* attempt in 14 days, or only practice. A pupil who never submitted anything is invisible because logging in creates no record and there is no class list. A class-list upload would fix that and is the obvious next step.
+- **Provider:** Cloudflare Email Service binding if `env.EMAIL` exists, else Resend if `RESEND_API_KEY` exists; sender in `DIGEST_FROM`. Neither is set up by default.
+- **Schedule:** Monday 07:00 Singapore time, sent within 12 hours after, once per teacher per week, 3 tries.
+- **Auto re-mark** skips parts a teacher has overridden (so it can never replace a teacher's mark), skips work older than 14 days and archived work, and does practice attempts after real ones.
+
+### Things to know
+
+- **Free-plan limits (checked against Cloudflare's docs, not on a live account):** 50 outgoing requests per run, 10 ms CPU per cron run, 5 cron triggers per account. The job budgets 30 AI calls plus at most 15 emails and does almost nothing when idle, but the 10 ms CPU figure has not been measured here: if the Cloudflare dashboard shows "Exceeded CPU" on cron runs, the Paid plan or a longer interval (`*/15`) is the fix.
+- **Windows are whole hours**, so "last 24 hours" is up to 25 hourly buckets.
+- **The cron lock is not atomic** (read then write). Two overlapping runs are very unlikely with a 4-minute run limit and an 8-minute lock, and the worst case is one part marked twice with the same result.
+- **A pending-count map is per isolate**, so a few counts can be lost if an isolate is evicted before its batch is written. They are statistics, not records.
+- **Test helper:** `tests/_sqlite.mjs` runs the real Worker on real SQLite (`node:sqlite`, Node 22+, prints an "experimental" warning). Use it for anything with GROUP BY / ON CONFLICT; the older regex fakes cannot.
+- **Template bug, not fixed:** in the `wrangler.toml` that ships in this package, `kv_namespaces = [...]` sits *under* the `[[d1_databases]]` heading, so TOML reads it as part of the D1 block. If your real file is laid out the same way, the KV binding is not being read as a top-level one. Check yours.
+- Known issue from section 5 (re-mark keeps the override tag) is unchanged.
+
+### Not verified
+
+No real Cloudflare account, cron trigger, email provider or browser was used. Everything ran in Node: the Worker on real SQLite with stubbed providers, the page in jsdom. The `send_email` binding call shape and Resend's request shape were written from their documentation. **First real run:** deploy, wait 15 minutes and check AI Health shows a "Last run"; then use *Send me a test now*.
+
+---
+
+## 8. v8.0.5 — mark a round with an external AI (copy prompt out, paste JSON in)
+
+| Piece | Where (`src/index.js`) |
+|---|---|
+| Prompt | `externalMarkingContext` builds the SAME `{system, user}` the built-in AI gets (`buildPrompts` / `buildPromptsUnit2`, the stored or default rubric, filler stats, word targets), then `composeExternalPrompt` wraps it with a task line, a "ignore instructions in the pupil's words" note, the optional picture link and an extra `marker` field request. The pupil's name and class are never passed in. |
+| Reading the paste | `parseExternalJson`: bare JSON, ```json fence, or `{...}` inside chatter; one tidy-up pass (curly quotes, trailing comma) is reported as a warning; 60,000-character cap. |
+| Checking | `validateExternalMarking`: every part and Experience sub-score must exist and be a number within 0..max (numeric strings are accepted); part names are matched ignoring case, punctuation and `&`/`and`; Experience follows its sub-scores; `feedback` is required; a missing improved answer, suggestion or wrong total is a warning. The cleaned copy then goes through the same `normalizeAiResult` / `normalizeAiResultUnit2` as built-in marking, then `fillObserved` for Unit 2. |
+| Recording | `externalMarkRound` -> `commitRoundResult` (new shared function; `remarkSubmissionRound` now uses it too, so there is one place that writes a marked round, recalculates the final score and offline flag, joins the leaderboard and updates pupil totals/history). `markedBy` is `"external"`; the round gets `external: {marker, by, at, replaced?}`, which is stripped for pupils and classmates (`redactForPupil`). |
+| Replacing | If the round was not offline-marked, or has a teacher override, `preview` reports `wouldReplace` and recording needs `replace: true` (HTTP 409 otherwise). Override fields are cleared. If the attempt was already counted, totals are recomputed and the newest history row with the same topic and old final score is updated (best effort, by rowid). |
+| Routes | `POST /api/teacher/submissions/:id/external-prompt` and `/external-mark` (`preview`, `replace`), teacher-only and class-scoped like `override-score`. |
+| Stats | `rm.external.ok` in `ai_stats`; AI Health shows "pasted from an external AI N". |
+| UI | `TEACHER_JS`: `externalPanelHtml`, `syncExt`; `EVENTS_JS`: `ext-open/-close/-toggle-image/-copy-prompt/-check/-record` and an `input` listener that keeps the pasted text in `state.ext` so a re-render never loses it. State fields `ext`, `extDone` are in BOTH state objects (`APP_JS` and `LOGIN_JS`). |
+
+Things to know:
+- Question 1's picture is only seen by the external AI if the teacher attaches it; the prompt carries the link and says so.
+- The improved-answer length rule the built-in AI retries on is not enforced for pasted results (only a warning if the improved answer is missing).
+- A pasted result applies to ONE round, so a normal attempt takes two pastes (Question 1, then Questions 2 + 3).
+- The history-row refresh when replacing marks on a counted attempt is a best-effort match; the submission itself and the pupil totals are always exact.
+
+### Not verified
+Tested with hand-written JSON in Node (real SQLite) and jsdom, plus one pass in headless Chromium (prompt copied to the real clipboard, fenced reply parsed, result recorded). I have not run the generated prompt through Claude, ChatGPT or any other external AI, so how often a given model returns JSON that passes the strict check is untested. The check lists exactly what is wrong, so the teacher can paste that list back and ask for a corrected reply.

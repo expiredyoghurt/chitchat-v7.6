@@ -306,3 +306,54 @@ Whichever path you used, from here the app behaves exactly as described in
   redesign their dashboards. Tell me what you're actually seeing (a
   screenshot description, menu names visible to you) and I'll help you find
   the right spot from there.
+
+---
+
+## v8.0.4 extras: the cron trigger and (optionally) the weekly email
+
+v8.0.4 needs **no database step**. Replace the whole `src/` folder as usual, then:
+
+### The 10-minute job (automatic re-mark)
+
+1. In your own `wrangler.toml` (the one with your real IDs), add this line **above the first `[[...]]` heading**
+   (right under `compatibility_date`):
+
+   ```toml
+   triggers = { crons = ["*/10 * * * *"] }
+   ```
+2. Commit it to GitHub (Path A) so Cloudflare redeploys. **Path B / dashboard-only:** open the Worker →
+   **Settings → Trigger Events** (the label may differ) → **Add Cron Trigger** → `*/10 * * * *`.
+3. After about 15 minutes open the app → Teacher Tools → **AI Health**. "Automatic re-mark" should say when it last
+   ran. If it still says "Has not run yet", the trigger did not deploy.
+
+A free Cloudflare account can have 5 cron triggers in total, across all your Workers.
+
+### The weekly teacher email (optional; skip it and nothing changes)
+
+Pick **one** way to send email.
+
+**Option A — Cloudflare Email Service (no key).** At the time of writing this is a beta: sending to addresses you
+have verified in Email Routing is free on any plan, but sending to any address needs the **Workers Paid** plan, and
+you must onboard a domain you own. Add to `wrangler.toml` (at the bottom):
+
+```toml
+[[send_email]]
+name = "EMAIL"
+```
+
+**Option B — Resend.** Create an account and verify your sending domain, then add the key as a **secret**
+(Worker → Settings → Variables and Secrets → add `RESEND_API_KEY`, type *Secret*).
+
+**Both options** also need the sender address, on the domain you set up, as a plain variable:
+
+```toml
+[vars]
+DIGEST_FROM = "chitchat@your-school-domain.edu.sg"
+```
+
+Then: Teacher Tools → **Settings → Automation** → tick *Allow the weekly teacher email*, choose the day/time and how
+pupils are named, Save. Each teacher then opens **Needs attention → Weekly email**, types their own address,
+ticks the consent box, and presses **Preview this week** / **Send me a test now**.
+
+Before switching it on, check your school's data-protection rules: pupil names (initials by default) pass through the
+email provider.

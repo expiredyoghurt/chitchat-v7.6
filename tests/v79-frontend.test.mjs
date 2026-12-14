@@ -227,7 +227,7 @@ const SECOND = sub("second", 20, [q1(18, "Last week at school I shared my lunch 
   a.respond = (url) => (/alert-settings/.test(url) ? { settings: { lowScore: 10, fallbackCount: 3, noAiHours: 24 }, defaults: { lowScore: 10, fallbackCount: 3, noAiHours: 24 } } : (/coach-templates/.test(url) ? { templates: [{ id: "u1", name: "Canteen starters", kind: "starters", lines: ["At recess I..."] }], builtin: [{ id: "builtin-starters-1", builtin: true, name: "Story starters", kind: "starters", lines: ["Last week, I..."] }] } : {}));
   a.w.state.teacherTab = "settings"; a.w.state.rubricText = "Q1 BODY"; a.w.state.rubricQ2Q3Text = "Q2 BODY"; a.w.render();
   const tabs = Array.from(app(a).querySelectorAll('[data-action="settings-tab"]')).map((x) => x.textContent);
-  check("settings: five sub-tabs: Marking, AI models, Alerts, Coach templates, Account", tabs.join("|") === "Marking|AI models|Alerts|Coach templates|Account", tabs);
+  check("settings: six sub-tabs: Marking, AI models, Alerts, Automation (v8.0.4), Coach templates, Account", tabs.join("|") === "Marking|AI models|Alerts|Automation|Coach templates|Account", tabs);
   check("settings: opens on Marking with both rubric boxes and the test panel; the long page is split up", !!a.doc.getElementById("rubricText") && !!a.doc.getElementById("rubricQ2Q3Text") && !a.doc.getElementById("newPw") && !a.doc.getElementById("groqModelSelect"));
   check("settings: the active sub-tab is marked for screen readers", app(a).querySelector('[data-action="settings-tab"][data-tab="marking"]').getAttribute("aria-selected") === "true");
   click(a, '[data-action="settings-tab"][data-tab="models"]'); await tick();

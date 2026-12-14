@@ -60,17 +60,18 @@ const idxOf = (a) => Number(/portrait-(\d+)\.webp/.exec(a.doc.querySelector(".lo
 {
   const a = await make({ stored: 3 });
   const art = a.doc.querySelector(".login-art");
-  check("login: the artwork is on the login page, above the card", !!art && !!(art.compareDocumentPosition(a.doc.querySelector(".login-card")) & 4));
+  check("login: the artwork is INSIDE the login box, between the heading and the 'Enter your name' paragraph", !!art && !!art.closest(".login-card") && art.previousElementSibling.tagName === "H2" && /Ready for a chit-chat\?/.test(art.previousElementSibling.textContent) && art.nextElementSibling.tagName === "P" && /^Enter your name to start practising with TREES/.test(art.nextElementSibling.textContent), art.previousElementSibling && art.previousElementSibling.outerHTML.slice(0, 60));
+  check("login: nothing is placed above the box any more (the box is the only child of the page column)", a.doc.querySelector(".center").children.length === 1 && a.doc.querySelector(".center").firstElementChild.classList.contains("login-card"));
   const src = art.querySelector("source"), img = art.querySelector("img");
   check("login: portrait cards for upright screens (phones, tablets), landscape banners otherwise, via <picture>", /orientation: portrait/.test(src.getAttribute("media")) && new RegExp("^/login-art/v" + LOGIN_ART_VERSION + "/portrait-4\\.webp$").test(src.getAttribute("srcset")) && new RegExp("^/login-art/v" + LOGIN_ART_VERSION + "/landscape-4\\.webp$").test(img.getAttribute("src")));
   check("login: the picture carries its real width and height, so nothing jumps while it loads", img.getAttribute("width") === String(LOGIN_ART_DIMS.landscape[4][0]) && img.getAttribute("height") === String(LOGIN_ART_DIMS.landscape[4][1]) && src.getAttribute("width") === String(LOGIN_ART_DIMS.portrait[4][0]) && src.getAttribute("height") === String(LOGIN_ART_DIMS.portrait[4][1]));
   check("login: it has a text alternative (the words on the sign)", /Just a Chit-Chat\. Have a chat\. Share your thoughts!/.test(img.getAttribute("alt")));
   check("login: the same animal is shown in both orientations (same number)", img.getAttribute("src").match(/landscape-(\d+)/)[1] === src.getAttribute("srcset").match(/portrait-(\d+)/)[1]);
   const css = a.doc.querySelector("style").textContent;
-  check("login: styles - portrait sizing is height-aware, landscape is capped (so the form stays on screen)", /@media \(orientation:portrait\)/.test(css) && /\.login-art picture\{display:block;width:min\(100%,940px,calc\(30vh\*var\(--arn-l\)\)\)/.test(css) && /clamp\(300px,46vh,620px\)/.test(css) && /border-radius:18px/.test(css));
-  check("login: once the picture has loaded the plain speech-bubble icon is hidden; if it fails the picture hides and the icon stays", /\.login-art\.ok \+ \.login-card \.logo-big\{display:none;\}/.test(css) && /onerror="this\.closest\('\.login-art'\)\.style\.display='none'"/.test(art.innerHTML.replace(/&quot;/g, '"')) );
+  check("login: styles - the picture fills the box width; upright screens cap its height so the form stays reachable; wide screens get a wider box so the banner text stays readable", /\.login-art picture\{display:block;width:100%;\}/.test(css) && /\.login-art img\{display:block;width:100%;height:auto;aspect-ratio:var\(--arn-l\)/.test(css) && /@media \(orientation:portrait\)\{\s*\.login-art picture\{width:min\(100%,calc\(clamp\(260px,56vh,640px\)\*var\(--arn-p\)\)\)/.test(css) && /@media \(orientation:landscape\) and \(min-width:700px\)\{\s*\.login-card\{max-width:620px;\}/.test(css) && !/940px/.test(css));
+  check("login: once the picture has loaded the speech-bubble icon is hidden (its box gets art-ok); if it fails the picture hides and the icon stays", /\.login-card\.art-ok \.logo-big\{display:none;\}/.test(css) && /onerror="this\.closest\('\.login-art'\)\.style\.display='none'"/.test(art.innerHTML.replace(/&quot;/g, '"')));
   img.dispatchEvent(new a.w.Event("load"));
-  check("login: a successful load marks the artwork as showing", art.classList.contains("ok"));
+  check("login: a successful load marks the artwork and its box (icon hides)", art.classList.contains("ok") && art.closest(".login-card").classList.contains("art-ok"));
   const before = idxOf(a); a.w.render(); a.w.render();
   check("login: the picture stays the same through re-renders (e.g. after a wrong name)", idxOf(a) === before && a.w.localStorage.getItem("chitchat:loginart:v1") === "4");
 }
@@ -101,7 +102,7 @@ const idxOf = (a) => Number(/portrait-(\d+)\.webp/.exec(a.doc.querySelector(".lo
   a.w.doLogout();
   check("logout: the next pupil on a shared computer gets the next picture", first === 6 && idxOf(a) === 7, [first, idxOf(a)]);
   a.w.state.pendingTeacherLogin = true; a.w.render();
-  check("teacher login: the password step shows the artwork too", !!a.doc.querySelector(".login-art") && /Teacher Tools/.test(a.doc.querySelector(".login-card").textContent) && idxOf(a) === 7);
+  check("teacher login: the password step shows the artwork too, inside the box under 'Teacher Tools'", !!a.doc.querySelector(".login-card .login-art") && /Teacher Tools/.test(a.doc.querySelector(".login-art").previousElementSibling.textContent) && /Enter the teacher password/.test(a.doc.querySelector(".login-art").nextElementSibling.textContent) && idxOf(a) === 7);
 }
 
 const failed = results.filter((x) => !x).length;

@@ -142,3 +142,18 @@ CREATE TABLE IF NOT EXISTS config (
 -- submissions" list even though it's already sitting in the leaderboard's
 -- pupil totals.
 -- ---------------------------------------------------------------------
+
+-- v8.0.4 (created automatically by the Worker if missing; see migrations/v8_0_4.sql)
+CREATE TABLE IF NOT EXISTS ai_stats (
+  bucket  INTEGER NOT NULL,            -- whole hours since 1970 (UTC)
+  metric  TEXT    NOT NULL,            -- u.<marker> | a.<provider>.ok|fail | f.<provider>.<reason> | rm.manual|auto.ok|fail
+  n       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (bucket, metric)
+);
+CREATE TABLE IF NOT EXISTS remark_tries (
+  sub_id       TEXT    NOT NULL,
+  round_index  INTEGER NOT NULL,
+  tries        INTEGER NOT NULL DEFAULT 0,
+  last_try_at  INTEGER,
+  PRIMARY KEY (sub_id, round_index)
+);
