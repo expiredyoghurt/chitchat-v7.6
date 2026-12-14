@@ -5,6 +5,106 @@ built as a single Cloudflare Worker: one file serves the pupil-facing game,
 the leaderboard, and hidden teacher tools, backed by D1 (Cloudflare's SQLite
 database) with Workers KV used only for session tokens.
 
+## What's new in v8.0.5 — mark a question with an external AI (copy a prompt out, paste the JSON back)
+
+**Deploy:** replace the whole `src/` folder. Nothing else: no database step, no `wrangler.toml` change.
+
+When the built-in AI is down, or you want a second opinion from an AI you trust, open a submission (Submissions → View)
+and use **Mark with an external AI** under any question:
+
+1. **Copy the prompt.** It is built by the same code, rubric and rules the built-in AI uses (Question 1 or Questions 2 + 3, TREES or single-box, your edited rubric), and it contains **no pupil name or class**. For Question 1 you can include the picture link, so the AI can look at the picture (attach it to the chat).
+2. **Paste the AI's reply** (the JSON). Bare JSON, a ```` ```json ```` block, or JSON with chatter around it are all fine. Optionally type which AI it was.
+3. **Check the result.** Nothing is saved yet. You see the total, each part, the feedback the pupil will read, and any problems. A part that is missing, a mark above its maximum, or no feedback is an **error** (never quietly fixed); odd-but-usable things (an Experience total that disagrees with its sub-scores, half marks, no improved answer) are **warnings**. Spelling and case differences in part names are understood.
+4. **Record as official marking.** It is stored exactly like built-in AI marking, so **everything updates**: the question's score, the final score, the "marked offline" flag, the leaderboard (the moment every question is AI-marked), the pupil's totals and progress history, skill webs, Insights, Needs attention and AI Health ("pasted from an external AI").
+
+If the question already has marks (built-in AI, or a teacher's override), the preview says so and you must confirm; the old marks are replaced, a teacher override is cleared, and the audit note keeps what was replaced. If the attempt was already on the leaderboard, the pupil's totals and the matching progress-history entry are recalculated.
+
+- **Who can:** teachers, for their own classes only (same rule as override). Pupils never see which AI marked, or who entered it; they see "Marked with AI (entered by your teacher)". Teachers see the AI's name, who recorded it and when.
+- **Safety:** the prompt tells the AI to ignore any instructions hidden in the pupil's words. You still see the score before anything is saved.
+- **Privacy:** the pupil's answer text leaves the app when you paste the prompt into another service. That is your choice each time, and the name and class are not included. Follow your school's data-protection rules.
+
+Tests: `tests/v805-external.test.mjs` (real SQLite) and `tests/v805-frontend.test.mjs`.
+
+## What's new in v8.0.4 — automatic re-mark, a real AI Health panel, weekly teacher email
+
+**Deploy:** replace the whole `src/` folder (only `src/index.js` and `src/frontend.js` changed) and add **one line**
+to your own `wrangler.toml` (below). **No database step**: the two small tables the new features use are created
+by the Worker the first time it needs them (`migrations/v8_0_4.sql` documents them; you do not have to run it).
+
+### 1. Automatic re-mark (the one-line change)
+
+Add this near the top of your `wrangler.toml`, **above the first `[[...]]` heading**, then redeploy:
+
+```toml
+triggers = { crons = ["*/10 * * * *"] }
+```
+
+Every 10 minutes the Worker looks for work that was marked offline. If the AI answers again it re-marks a few
+parts, one at a time, exactly the way the "AI re-mark" button does (so the leaderboard, pupil totals and skill web
+update the same way). It is deliberately gentle:
+
+- **Capped per run:** at most 4 parts per run (1–10), 3 seconds apart, and at most 30 outgoing AI calls in one
+  run, so it stays inside the 50-requests-per-run allowance of the free Workers plan.
+- **Stops when the AI is still down:** after 2 parts fail with nothing succeeding it stops, then waits longer
+  each time (10, 20, 40, 80 minutes, never more than 2 hours) instead of hammering providers during an outage.
+- **Gives up on a stubborn part** after 4 failed tries (only counted when the AI was working for other work); it
+  then stays in Needs attention for a person. Work older than 14 days and archived work are ignored; real
+  attempts go before practice ones.
+- **Never overwrites a teacher:** a part a teacher has already scored is skipped.
+- Settings → **Automation** (super admin) has an on/off switch and all the limits. AI Health shows the last run.
+
+### 2. AI Health panel
+
+AI Health (any teacher) now has, above the old live provider list:
+
+- **Who marked what** — Gemini / Groq / OpenRouter / Workers AI / offline fallback, for the last 3 hours, 24 hours
+  and 7 days, with counts and shares, and the **offline fallback rate**.
+- **How reliable is each provider** — calls, failures, failure rate, the main failure reason, and the 7-day rate.
+- **A warning** when more than a set % of the last 24 hours' marking fell back to offline scoring (default **25%**,
+  needs at least **5** marked parts). It shows on AI Health *and* in the banner at the top of the teacher page.
+  Settings → Alerts has both numbers.
+- **Automatic re-mark status** (last run, what is waiting, what was given up on).
+
+The counts are stored in the database (hour by hour, 35 days), so they survive deploys and are the same at every
+edge location — the old live list is still per-isolate memory. They are recorded when a part is marked, so a later
+re-mark does not hide that an outage happened. They include practice attempts (same AI), and never contain
+pupil names, answers or keys.
+
+### 3. Weekly teacher email
+
+Off until **both** of these happen: the super admin switches it on (Settings → Automation) **and** a teacher turns
+it on for themselves, with their own address and a consent tick (Needs attention → Weekly email). Nobody can sign
+someone else up. Every email has a stop link that works without logging in (opening it only shows a button, so a mail
+scanner cannot unsubscribe anyone), and deleting a teacher account removes their subscription.
+
+- **Content:** pupils needing attention (the same list as Needs attention, for that teacher's classes only) and
+  *quiet* pupils (no real attempt for 14 days, or only ever practice). If there is nothing to report, **no email**
+  is sent. If AI fallback is above the limit, one line says so.
+- **Pupil names** go through the email provider, so the default is **initials and class** (`J.T. (5IG)`); the
+  super admin can choose first names or full names. The subject line never contains a name.
+- **Non-starters:** the app has no class list and logging in leaves no record, so a pupil who has *never submitted
+  anything* cannot be seen. The email says so. (A class-list upload would fix it; see the hand-off.)
+- **When:** Monday 07:00 Singapore time by default (any day/hour; sent within 12 hours after, once per teacher per
+  week, retried up to 3 times if the provider fails).
+- **Sending:** needs one provider and a from-address (see `wrangler.toml`, bottom, and the deploy guide):
+  Cloudflare Email Service (`send_email` binding, no key) **or** Resend (`RESEND_API_KEY` secret), plus `DIGEST_FROM`.
+  Teachers can **Preview** the email without any provider, and **Send me a test now** once one is set up.
+
+Tests: `tests/v804-backend.test.mjs` (real SQLite, `node:sqlite`, Node 22+) and `tests/v804-frontend.test.mjs`.
+
+## What's new in v8.0.3 — banner inside the login box
+
+**Deploy:** replace `src/frontend.js`. Nothing else changes; no database step.
+
+- The login picture now sits **inside the login box**, between "Ready for a chit-chat?" and "Enter your name
+  to start practising with TREES...", on both the pupil login and the teacher-password step.
+- It **resizes to the width of the box**. On wide landscape screens the box is a little wider (620 px instead
+  of 420 px) so the banner's text stays readable. On upright phones and tablets the portrait card fills the
+  box width, but its height is capped at 56% of the screen height so the name field and Start Quest button
+  stay close to the fold; on a very short phone the card may be narrower than the box.
+- The speech-bubble icon above the heading is hidden once the picture has loaded (the picture carries the
+  name); if the picture fails to load, the icon comes back.
+
 ## What's new in v8.0.2 — sharper login pictures
 
 **Deploy:** replace the whole `src/` folder (`src/login-art.js` has the new pictures; `src/frontend.js` and
