@@ -700,6 +700,19 @@ function scanAllParts(parts) {
   return { cleaned, anyFlag, flaggedFields };
 }
 
+// ---------- Bridging questions ----------
+const BRIDGE_KEYS = ["why", "who", "wherewhen", "feeling", "view"];
+function sanitizeBridges(raw) {
+  const out = {};
+  for (const k of BRIDGE_KEYS) if (raw && typeof raw[k] === "string" && raw[k].trim()) out[k] = raw[k].trim().slice(0, 200);
+  return out;
+}
+function bridgeBlock(data) {
+  const b = data && data.bridge;
+  if (!b || !b.a) return "";
+  return `\n\nExaminer's follow-up question: ${b.q}\nPupil's reply: ${b.a}\n(The reply is part of this response and counts towards the marks. Credit it under whichever criteria it supports, including Language Use. Do not rewrite it in the model answer.)`;
+}
+
 // ---------- Topics (D1) ----------
 function rowToTopic(row) {
   return {
@@ -1699,7 +1712,7 @@ Respond with ONLY valid JSON, no markdown fences, no preamble, no explanation be
 Examiner question: ${question || "Tell me about this topic."}
 
 Pupil's answer (${mode === "single" ? "single combined response" : "TREES, split into parts"}):
-${content}`;
+${content}${bridgeBlock(data)}`;
 
   return { system, user };
 }
@@ -1875,11 +1888,11 @@ The pupil answered two linked examiner questions. Mark them together as ONE unit
 
 Question 2: ${qs[0] || "Tell me more about this topic."}
 Pupil's answer to Question 2 (${mode === "single" ? "single combined response" : "split into labelled parts"}):
-${answerBlock(ans[0])}
+${answerBlock(ans[0])}${bridgeBlock(ans[0])}
 
 Question 3: ${qs[1] || "Tell me more about this topic."}
 Pupil's answer to Question 3 (${mode === "single" ? "single combined response" : "split into labelled parts"}):
-${answerBlock(ans[1])}`;
+${answerBlock(ans[1])}${bridgeBlock(ans[1])}`;
 
   return { system, user };
 }
@@ -4615,7 +4628,9 @@ async function handleRequest(request, env, ctx) {
         // reordered keep their original created-at order after it. Before the migration: the old order.
         const ordered = (await hasV79Columns(env, "topics")) ? "SELECT * FROM topics ORDER BY sort_order IS NULL, sort_order ASC, created_at ASC, rowid ASC" : "SELECT * FROM topics ORDER BY created_at ASC, rowid ASC";
         const { results } = await env.CCv6_DB.prepare(ordered).all();
-        return json({ topics: results.map(rowToTopic) });
+        const saved = (await env.CCv6_DB.prepare("SELECT key, value FROM config WHERE key LIKE 'bridges:%'").all()).results || [];
+        const byId = Object.fromEntries(saved.map((r) => [r.key.slice(8), r.value]));
+        return json({ topics: results.map((row) => ({ ...rowToTopic(row), bridges: JSON.parse(byId[row.id] || "{}") })) });
       }
 
       // ---------- SUBMIT ----------
@@ -4701,6 +4716,13 @@ async function handleRequest(request, env, ctx) {
             cleanedData = { parts: scanResult.cleaned };
             anyFlag = scanResult.anyFlag;
             answerForRecord = { parts: scanResult.cleaned };
+          }
+          const bridge = i < 2 ? rawAnswer.bridge : null;
+          if (bridge && typeof bridge.a === "string" && bridge.a.trim()) {
+            const q = scanVulgarity(String(bridge.q || "").slice(0, 200));
+            const a = scanVulgarity(bridge.a.slice(0, 1500));
+            cleanedData.bridge = answerForRecord.bridge = { q: q.clean, a: a.clean };
+            anyFlag = anyFlag || a.flagged || q.flagged;
           }
           if (anyFlag) anyFlagTotal = true;
           roundInputs.push({ question, cleanedData, anyFlag, answerForRecord });
@@ -5167,13 +5189,13 @@ async function handleRequest(request, env, ctx) {
             if (isTwoUnit) {
               if (i === 0) {
                 const r = rounds[0];
-                roundCols.push(r.question || "", csvAnswerText(r.mode, r.answer), r.score, r.coachUsed ? "yes" : "no");
+                roundCols.push(r.question || "", csvAnswerText(r.mode, r.answer) + bridgeBlock(r.answer).split("\n(")[0], r.score, r.coachUsed ? "yes" : "no");
               } else {
                 const r = rounds[1];
                 const qi = i - 1;
                 roundCols.push(
                   (r.questions && r.questions[qi]) || "",
-                  csvAnswerText(r.mode, r.answers && r.answers[qi]),
+                  csvAnswerText(r.mode, r.answers && r.answers[qi]) + bridgeBlock(r.answers && r.answers[qi]).split("\n(")[0],
                   "", // scored as one unit with the other of Q2/Q3 - see unit2_score
                   r.coachUsedQuestions ? (r.coachUsedQuestions[qi] ? "yes" : "no") : r.coachUsed ? "yes" : "no"
                 );
@@ -6098,6 +6120,7 @@ async function handleRequest(request, env, ctx) {
           )
           .bind(id, topic.title, topic.imageUrl, topic.imageDescription, JSON.stringify(topic.questions), JSON.stringify(topic.tags), JSON.stringify(topic.coach), existing ? existing.created_at : Date.now())
           .run();
+        if (body.bridges !== undefined) await setConfig(env, "bridges:" + id, JSON.stringify(sanitizeBridges(body.bridges)));
         return json({ topic });
       }
 
